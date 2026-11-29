@@ -971,6 +971,7 @@ class App:
             self.hwp.me = self.profile_values()
             r = fn()
             self.set_status("완료: " + label)
+            self.warn_fonts(parent)
             return r
         except hwpctl.UserError as e:
             self.set_status("안내: " + label, ok=False)
@@ -980,6 +981,17 @@ class App:
             self.set_status("오류: " + label, ok=False)
             messagebox.showerror(TITLE, "'{}' 실행 중 오류가 났습니다.\n\napp 폴더의 log.txt 파일을 보내주시면 고치겠습니다.".format(label),
                                  parent=parent)
+
+    def warn_fonts(self, parent=None):
+        """사업보고서 글꼴이 한글에 없어 다른 글꼴로 들어갔으면 한 번 알림."""
+        warn = getattr(self.hwp, "font_warn", None)
+        if not warn:
+            return
+        self.hwp.font_warn = []
+        lines = "\n".join("· {} → {}".format(f, g) for f, g in warn)
+        messagebox.showinfo(TITLE, "한글에 사업보고서 글꼴이 없어 다른 글꼴로 들어갔습니다.\n{}\n\n"
+                            "사업보고서 Part 1 옆 [글꼴 설치]를 누른 뒤, 한글을 모두 닫았다가 다시 켜 주세요.\n"
+                            "(이미 설치했다면 한글만 다시 켜면 됩니다)".format(lines), parent=parent or self.root)
 
     def popup(self, title, width=None):
         w = tk.Toplevel(self.root)
@@ -1065,24 +1077,33 @@ class App:
 
         # ===== 문서 =====
         t = self.tab("문서")
-        self.group(t, "양식 열기", [
-            ("업무보고", lambda: self.open_form("report"), "빈 업무보고 양식 + 오늘 날짜", {"dot": "#2b2a7a"}),
-            ("공문 ▸", self.dlg_letter, "국문·영문·일문 중 골라 열기 (직인 포함, 시행일 오늘 날짜)", {"raw": True, "dot": "#2361ff"}),
-            ("보도자료", lambda: self.open_form("press"), "빈 보도자료 양식 (칸마다 서식이 들어 있음)", {"dot": "#7c4dff"}),
-            ("보도자료\n배포계획", lambda: self.open_form("weekly"), "주간 주요 일정 및 보도자료 배포 계획 — 다가오는 일~토 기간, 담당자 칸 자동", {"dot": "#a68bff"}),
-            ("여비계산서 ▸", self.dlg_travel, "기간 년·월, 청구일·영수일, 청구인·영수인, 예산과목·코드 자동 — 함께 간 사람을 넣으면 <붙임> 표까지", {"raw": True, "dot": "#1e9e6a"}),
-            ("법인카드\n사용내역", lambda: self.open_form("card"), "법인카드 사용 내역 — 사용일시 오늘, 사용자 부서·직위·성명 자동", {"dot": "#4d9193"}),
-            ("시간외근로 ▸", self.dlg_overtime, "시간외 근로 현황 — 하루·여러 날 모두, 사람별 시간을 넣으면 표를 채우고 하루짜리는 합계(1h) 계산", {"raw": True, "dot": "#e5484d"}),
-            ("수료증 ▸", self.dlg_cert, "명단을 넣으면 사람 수만큼 수료증을 채워 한 파일로", {"raw": True, "dot": "#e8833a"}),
-            ("인사말씀", lambda: self.open_form("greeting"), "인사말씀 원고 양식 — 머리(행사명·일시·장소) + 제목, 본문 맑은 고딕 18 굵게 155%", {"dot": "#c9a227"}),
-        ], cols=3, height=2)
+        self.group(t, "양식 열기", [   # 4·4·3 — 보고·대외 / 정산·근무 / 행사
+            [
+                ("업무보고", lambda: self.open_form("report"), "빈 업무보고 양식 + 오늘 날짜", {"dot": "#2b2a7a"}),
+                ("공문 ▸", self.dlg_letter, "국문·영문·일문 중 골라 열기 (직인 포함, 시행일 오늘 날짜)", {"raw": True, "dot": "#2361ff"}),
+                ("보도자료", lambda: self.open_form("press"), "빈 보도자료 양식 (칸마다 서식이 들어 있음)", {"dot": "#7c4dff"}),
+                ("보도자료\n배포계획", lambda: self.open_form("weekly"), "주간 주요 일정 및 보도자료 배포 계획 — 다가오는 일~토 기간, 담당자 칸 자동", {"dot": "#a68bff"}),
+            ],
+            [
+                ("여비계산서 ▸", self.dlg_travel, "기간 년·월, 청구일·영수일, 청구인·영수인, 예산과목·코드 자동 — 함께 간 사람을 넣으면 <붙임> 표까지", {"raw": True, "dot": "#1e9e6a"}),
+                ("법인카드\n사용내역", lambda: self.open_form("card"), "법인카드 사용 내역 — 사용일시 오늘, 사용자 부서·직위·성명 자동", {"dot": "#4d9193"}),
+                ("시간외근로 ▸", self.dlg_overtime, "시간외 근로 현황 — 하루·여러 날 모두, 사람별 시간을 넣으면 표를 채우고 하루짜리는 합계(1h) 계산", {"raw": True, "dot": "#e5484d"}),
+                ("수료증 ▸", self.dlg_cert, "명단을 넣으면 사람 수만큼 수료증을 채워 한 파일로", {"raw": True, "dot": "#e8833a"}),
+            ],
+            [
+                ("인사말씀", lambda: self.open_form("greeting"), "인사말씀 원고 양식 — 머리(행사명·일시·장소) + 제목, 본문 맑은 고딕 18 굵게 155%", {"dot": "#c9a227"}),
+                ("시나리오", lambda: self.open_form("scenario"), "행사 시나리오 양식 — 표지·진행 순서표·사회자 멘트, 일시는 오늘 날짜", {"dot": "#b8860b"}),
+                ("업무분장", lambda: self.open_form("duty"), "행사 식순 + 업무분장 양식 — 행사명·일시·장소, 식순표, 업무분장표 (날짜는 직접)", {"dot": "#8d6e63"}),
+            ],
+        ], height=2)
         self.group(t, "보고서", [
             ("보고서 만들기 ▸", self.dlg_report, "양식 1(본문) 또는 양식 2(표지 + 요약 + 본문) — 제목·큰 제목만 적으면 보고서 틀을 한 번에", {"raw": True, "bg": "#e8edf8", "font": FONT_B}),
             ("제목 상자", h.title_box, "줄에 제목을 써 두고 누르면 그 글로 제목 상자 (HY헤드라인M 24pt)"),
             ("요지", h.summary_line, "줄에 요지를 써 두고 누르면 둥근 남색 상자 안에 ❖ 요지로 (휴먼명조 14pt 굵게)"),
             ("큰 제목", h.big_title, "줄에 제목을 써 두고 누르면 남색 칸 Ⅰ·Ⅱ·Ⅲ 큰 제목으로 (번호 자동)"),
-            ("시간표", h.schedule_table, "행사 순서 시간표 틀: 시 간(시각 ~ · 분) | 내 용(❍) | 비 고 — 6줄, 맑은 고딕 13pt (줄은 [표] 탭에서 더하기·빼기)"),
-        ], cols=5)
+            ("시간표", h.schedule_table, "행사 시간표 틀: 시 간(소요) | 내 용(❍) | 비 고 — 6줄, 맑은 고딕 머리 14·본문 12pt (줄은 [표] 탭에서 더하기·빼기)"),
+            ("예산표", h.budget_table, "예산 표 틀: 항목 | 예산액(원) | 세부 내역 | 비고 + 합계(자동 계산) — 맑은 고딕 머리 14·본문 12pt (줄은 [표] 탭에서 더하기·빼기)"),
+        ], cols=3)
         self.group(t, "개조식 기호 (보고서 공통 서식)", [
             ("□", lambda: h.do_bullet("□"), "HY헤드라인M 16pt 굵게, 180%"),
             ("○", lambda: h.do_bullet("○"), "휴먼명조 15pt, 160%, 1칸 들여"),
@@ -1107,7 +1128,24 @@ class App:
             ("· 내용", lambda: h.do_meeting("·"), "내용 줄 — 검정 · (맑은 고딕 15)"),
             ("▶ 추진사항", lambda: h.do_meeting("▶"), "추진사항 줄 — 빨간 ▶ 추진사항 : (맑은 고딕 14). 내용만 써 두고 눌러도 됨", {"fg": "#ff0000"}),
         ], cols=4)
-        self.group(t, "사업보고서", [[
+        p1box, p1 = self.fold_box(t, "사업보고서 Part 1. 주요 활동과 성과", title_button=(
+            "글꼴 설치", self.do_install_fonts,
+            "사업보고서 글꼴(나눔바른고딕·나눔스퀘어·조선일보명조) 중 이 PC에 없는 것만 설치"))
+        p1box.pack(fill="x", pady=(0, 3))
+        for row in ([
+            ("Ⅰ 대분류", h.p1_class, "대분류 줄 — Ⅰ. Ⅱ. 번호 자동 · 나눔바른고딕 24pt"),
+            ("사업 제목", h.p1_title, "사업 제목 줄 — 나눔바른고딕 15pt 굵게"),
+            ("서술 본문", h.p1_body, "서술 본문 줄 — 나눔바른고딕 10pt, 첫 줄 들여쓰기"),
+            ("요약 상자", h.p1_summary, "왼쪽 회색 제목 칸 + 오른쪽 • 목록 (나눔바른고딕 9.5pt)"),
+        ], [
+            ("보도 상자", h.p1_press_box, "점선 상자 — 제목 조선일보명조 12pt 굵게 / 본문 조선일보명조 9.5pt"),
+            ("사진 칸", h.p1_photos, "사진 3칸 표 (사진1 / 사진2 / 사진3) — 사진은 직접 넣기"),
+            ("관련사진", h.p1_photo_note, "관련사진 : [사진 설명] 줄 — 나눔바른고딕 10pt"),
+        ]):
+            rf = tk.Frame(p1, bg=BG)
+            rf.pack(fill="x")
+            self._buttons(rf, row, len(row), None)
+        self.group(t, "사업보고서 Part 2. 부문별 사업실적", [[
             ("일반 사업", lambda: h.do_biz_block("일반 사업"), "한 묶음: ① / ■ 사업개요(○ 기간·장소·대상) / ■ 주요 추진내용(○ 3줄) / ■ 주요 추진실적(○ 3줄 + 실적 표)", {"bg": PRIMARY_BG, "font": FONT_B}),
             ("행사", lambda: h.do_biz_block("행사"), "한 묶음: ① / ■ 행사개요(○ 일시·장소·참석) / ■ 주요 추진내용(○ 3줄)", {"bg": PRIMARY_BG, "font": FONT_B}),
             ("조사", lambda: h.do_biz_block("조사"), "한 묶음: ① / ■ 조사개요(○ 조사기간·대상·방법) / ■ 주요 조사결과(○ 3줄 + 실적 표) / ※ 부록", {"bg": PRIMARY_BG, "font": FONT_B}),
@@ -1116,14 +1154,14 @@ class App:
             ("① 사업명", lambda: h.do_biz("①"), "사업명 줄 — ① ② ③ 번호 자동 (위에 ①이 있으면 ②) · 나눔바른고딕 14pt 굵게, 문단 위 40pt"),
             ("■ 항목", lambda: h.do_biz("■"), "항목 줄 — ■ 나눔바른고딕 13pt 굵게"),
             ("○ 내용", lambda: h.do_biz("○"), "내용 줄 — ○ 나눔바른고딕 12pt"),
-            ("※ 참고", lambda: h.do_biz("※"), "참고 줄 — ※ 조선일보명조 10pt, 짙은 회색"),
+            ("※ 부록", lambda: h.do_biz("※"), "부록 안내 줄 — ※ 부록 : (조선일보명조 10pt, 짙은 회색). 자료명을 써 두고 눌러도 됨"),
             ("실적 표", h.biz_table, "구분 | 올해 실적 표 (머리줄 회색, 나눔바른고딕 11pt, 원본과 같은 폭 166mm) — 줄은 [표] 탭에서 더하기·빼기"),
-        ], [
+        ]])
+        self.group(t, "사업보고서 Part 3. 부록", [[
             ("부록 머리", h.appendix_head, "빈 부록 머리 상자: 번호 | 중분류 | 사업명 + 자료 제목(연보라) — 한글에서 바로 입력"),
             ("부록 표", h.appendix_table, "빈 부록 표: 회색 머리줄 + 빈 줄 3개, 5칸 (나눔바른고딕 10pt) — 칸·줄은 [표] 탭에서 더하기·빼기"),
-            ("내용", h.fulltext_box, "부록 내용 상자: 1칸 상자 + 서식 안내 예시 (나눔바른고딕 10pt, 자간 -5, 장평 95%, 125%) — 예시를 지우고 덮어 쓰기"),
-        ]], title_button=("글꼴 설치", self.do_install_fonts,
-                          "사업보고서 글꼴(나눔바른고딕·나눔스퀘어·조선일보명조) 중 이 PC에 없는 것만 설치"))
+            ("내용", h.fulltext_box, "부록 내용 상자: 1칸 상자 + 서식 안내 예시 (나눔바른고딕 10pt) — 예시를 지우고 덮어 쓰기"),
+        ]])
         self.group(t, "예산", [
             ("예산코드 찾기 ▸", self.dlg_budget, "예산과목·코드 찾기 (과목명·코드·부서로 검색, 커서 자리에 넣기·복사)", {"raw": True}),
         ], cols=4)
@@ -1194,7 +1232,7 @@ class App:
             [   # 글꼴: 큰 글씨용부터
                 ("HY헤드라인M", lambda: h.char_shape(face="HY헤드라인M"), "글꼴 · 제목 (24·18pt), □ 16pt", {"font": FONT_S}),
                 ("휴먼명조", lambda: h.char_shape(face="휴먼명조"), "글꼴 · 본문, ○ - · 15pt"),
-                ("맑은 고딕", lambda: h.char_shape(face="맑은 고딕"), "글꼴 · 표 12pt, 간부회의 자료"),
+                ("맑은 고딕", lambda: h.char_shape(face="맑은 고딕"), "글꼴 · 표(머리 14·본문 12pt), 간부회의 자료"),
                 ("중고딕", lambda: h.char_shape(face="중고딕"), "글꼴 · ※ * 주석 12pt"),
             ],
             [("{}pt".format(s), (lambda s=s: h.char_shape(size=s)), "글자 크기 · " + use)   # 크기: 큰 것부터
@@ -1205,7 +1243,7 @@ class App:
         # ===== 표 =====
         t = self.tab("표")
         self.group(t, "인천상의 표", [
-            ("표 만들기 ▸", self.dlg_table, "인천상의 / 일반 / 선 없음 중 골라 만들기 · 맑은 고딕 12pt, 160% (표 안에서 누르면 칸 안에)", {"raw": True}),
+            ("표 만들기 ▸", self.dlg_table, "인천상의 / 일반 / 선 없음 중 골라 만들기 · 맑은 고딕 머리 14·본문 12pt, 160% (표 안에서 누르면 칸 안에)", {"raw": True}),
             ("표 색 입히기", h.style_incham_table, "커서가 있는 표를 인천상의 표 모양으로"),
             ("테두리 ▸", self.dlg_border, "위·아래·왼쪽·오른쪽 선 하나씩", {"raw": True}),
             ("배경색 ▸", self.dlg_shade, "선택한 셀 배경색 + 글자색", {"raw": True}),
@@ -1832,6 +1870,10 @@ class App:
             dst = self.hwp.do_open_card(os.path.join(FORMS, "card.hwp"))
         elif kind == "greeting":
             dst = self.hwp.do_open_greeting(os.path.join(FORMS, "greeting.hwp"))
+        elif kind == "scenario":
+            dst = self.hwp.do_open_scenario(os.path.join(FORMS, "scenario.hwp"))
+        elif kind == "duty":
+            dst = self.hwp.do_open_duty(os.path.join(FORMS, "duty.hwp"))
         else:
             return
         self.set_status("저장 위치: " + os.path.basename(dst))
@@ -2196,7 +2238,7 @@ class App:
             tk.Radiobutton(w, text=lab, variable=kind, value=k, bg="white", font=FONT,
                            activebackground="white").grid(row=1 + i, column=0, sticky="w")
             tk.Label(w, text=desc, font=FONT_S, fg=MUTED, bg="white").grid(row=1 + i, column=1, columnspan=3, sticky="w")
-        tk.Label(w, text="글자는 모두 맑은 고딕 12pt · 줄간격 160% · 가운데 / 표 안에서 누르면 그 칸 안에 표를 넣음",
+        tk.Label(w, text="글자는 맑은 고딕 — 머리줄 14pt 굵게 · 본문 12pt · 줄간격 160% · 가운데 / 표 안에서 누르면 그 칸 안에 표를 넣음",
                  font=FONT_S, fg=MUTED, bg="white").grid(row=4, column=0, columnspan=4, sticky="w", pady=(2, 6))
         er = self.entry(w, "줄(행) 수", 5, "4", 8)
         ec = self.entry(w, "칸(열) 수", 6, "3", 8)

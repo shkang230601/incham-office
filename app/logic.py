@@ -51,8 +51,8 @@ BIZ = {
     "①": dict(_BZ, text="① ", size=14, bold=True, spacing=180, prev=80, left=160),            # 사업명 (번호 자동)
     "■": dict(_BZ, text="■ ", size=13, bold=True, spacing=160, prev=10, left=200),            # 항목
     "○": dict(_BZ, text="○ ", size=12, bold=False, spacing=160, prev=0, next=4, left=240),    # 내용
-    "※": dict(_BZ, face="조선일보명조", text="※ ", size=10, bold=False, spacing=160, prev=0,
-              color=0x262626, left=240),                                                       # 참고 (짙은 회색)
+    "※": dict(_BZ, face="조선일보명조", text="※ 부록 : ", size=10, bold=False, spacing=160, prev=0,
+              color=0x262626, left=240),                                                       # 부록 안내 (짙은 회색)
 }
 _BIZ_NUM = re.compile(r"^\s*([\u2460-\u2473])")
 
@@ -62,8 +62,25 @@ BIZ_GUIDE = {
     "①": "사업명 (나눔바른고딕 14pt 굵게)",
     "■": "항목 (나눔바른고딕 13pt 굵게)",
     "○": "내용 (나눔바른고딕 12pt)",
-    "※": "참고 (조선일보명조 10pt)",
+    "※": "자료명 (조선일보명조 10pt)",
 }
+
+# 보고서·간부회의·양식 빈자리 안내: "무엇 (글꼴 크기pt 굵게)"
+FACE_SHOW = {"한양신명조": "신명조", "한양중고딕": "중고딕", "한양견명조": "견명조"}
+
+
+def guide(word, face, size, bold=False):
+    if not face or not size:
+        return word
+    return "{} ({} {:g}pt{})".format(word, FACE_SHOW.get(face, face), size, " 굵게" if bold else "")
+
+
+def spec_guide(word, spec):
+    return guide(word, spec.get("face", ""), spec.get("size", 0), spec.get("bold", False))
+
+
+BULLET_WORD = {"□": "항목", "○": "내용", "-": "세부 내용", "·": "보충 내용", "※": "참고", "*": "주석"}
+MEETING_WORD = {"□": "사업명", "○": "항목", "-": "세부", "·": "내용", "▶": "내용"}
 _O3 = [("○", BIZ_GUIDE["○"])] * 3
 _N1 = ("①", BIZ_GUIDE["①"])
 # 유형별 한 묶음 (사업보고서 원본에서 가장 많이 쓴 구성)
@@ -73,11 +90,36 @@ BIZ_BLOCKS = {
     "행사": [_N1, ("■", "행사개요"), ("○", "일시 : "), ("○", "장소 : "), ("○", "참석 : "),
            ("■", "주요 추진내용")] + _O3,
     "조사": [_N1, ("■", "조사개요"), ("○", "조사기간 : "), ("○", "조사대상 : "), ("○", "조사방법 : "),
-           ("■", "주요 조사결과")] + _O3 + [("표", ""), ("빈", ""), ("※", "부록 : 조사보고서 전문 (조선일보명조 10pt)")],
+           ("■", "주요 조사결과")] + _O3 + [("표", ""), ("빈", ""), ("※", "조사보고서 전문 (조선일보명조 10pt)")],
     "건의": [_N1, ("■", "건의 개요"), ("○", "건의일 : "), ("○", "건의처 : "),
            ("■", "현황 및 문제점")] + _O3 + [("■", "건의내용")] + _O3 +
-          [("■", "건의결과 및 후속경과")] + _O3 + [("빈", ""), ("※", "부록 : 건의문 전문 (조선일보명조 10pt)")],
+          [("■", "건의결과 및 후속경과")] + _O3 + [("빈", ""), ("※", "건의문 전문 (조선일보명조 10pt)")],
 }
+
+
+_BIZ_REF = re.compile(r"^\s*부\s*록\s*[:：]?\s*")
+
+
+def strip_biz_ref(body):
+    """'부록 : ' 머리를 걷어 냄 (※ 부록 버튼을 다시 눌러도 겹치지 않게)."""
+    return _BIZ_REF.sub("", body or "", count=1)
+
+
+ROMAN = [chr(c) for c in range(0x2160, 0x216C)]          # Ⅰ ~ Ⅻ
+_ROMAN_HEAD = re.compile(r"^\s*([\u2160-\u216B])\s*[.．]?\s*")
+
+
+def p1_next_roman(lines):
+    """위쪽 줄 가운데 가장 가까운 'Ⅰ.' 대분류 다음 번호 (없으면 Ⅰ)."""
+    for l in reversed(lines):
+        m = _ROMAN_HEAD.match(l or "")
+        if m:
+            return ROMAN[min(ROMAN.index(m.group(1)) + 1, len(ROMAN) - 1)]
+    return ROMAN[0]
+
+
+def strip_roman(line):
+    return _ROMAN_HEAD.sub("", line or "", count=1)
 
 
 def biz_next_number(lines):
@@ -1110,7 +1152,7 @@ def safe_filename(s, limit=120):
 
 def doc_name(kind, dept="", what="", name="", d=None):
     """양식을 열 때 붙는 파일 이름(확장자 없음). 모르는 부분은 '제목' 같은 안내 글자 — 나중에 고쳐 저장.
-    kind: report press letter weekly travel overtime greeting card cert myform plain"""
+    kind: report press letter weekly travel overtime greeting scenario card cert myform plain"""
     ymd = (d or datetime.date.today()).strftime("%y%m%d")
     dept = (dept or "").strip() or "부서"
     if kind in ("report", "press"):
@@ -1127,6 +1169,10 @@ def doc_name(kind, dept="", what="", name="", d=None):
         s = "{} 행사명 인사말씀".format(ymd)
     elif kind == "card":
         s = "{} 법인카드 사용내역_{}".format(ymd, dept)
+    elif kind == "scenario":
+        s = "{} 행사명 시나리오".format(ymd)
+    elif kind == "duty":
+        s = "{} 행사명 업무분장".format(ymd)
     elif kind == "cert":
         s = "{} 수료증_{}".format(ymd, (name or "").strip() or "과정명")
     else:                                   # myform · plain(인천시 양식 등)

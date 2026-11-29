@@ -17,11 +17,14 @@ HFT_FONTS = {"한양신명조", "한양중고딕", "한양견명조", "한양견
 # 한글 버전에 따라 이름이 다른 글꼴 (앞에서부터 시도)
 FACE_ALIAS = {"중고딕": ["한양중고딕", "HY중고딕"], "신명조": ["한양신명조", "HY신명조"],
               "견명조": ["한양견명조", "HY견명조"], "휴먼명조": ["한양신명조"]}
+FONT_WARNED = set()   # 이번에 켜진 동안 이미 알린 사업보고서 글꼴
+FONT_CHECKED = set()  # 이번에 켜진 동안 한글에 있는지 확인한 글꼴
 FONT_OK = {}  # 실제로 먹힌 (글꼴, 종류)를 기억
 NAVY = (0, 51, 102)          # 큰 제목 칸 #003366
 BAR_NAVY = (0, 51, 102)      # 제목 상자 띠 — 큰 제목 칸과 같은 남색 #003366 (예전 #343677)
 BAR_BLUE = (0, 109, 219)     # 제목 상자 띠 #006DDB
 TITLE_GRAY = (239, 239, 239)  # 제목 상자 칸 #EFEFEF
+TABLE_FACE, TABLE_HEAD, TABLE_SIZE = "맑은 고딕", 14, 12   # 프로그램이 만드는 표: 머리줄 14 굵게 · 본문 12 (표·시간표·예산표 통일)
 HEAD_BLUE = (230, 238, 247)  # 인천상의 표 머리줄 #E6EEF7 (인천시 제목 상자 색과 같음)
 THIN, THICK = 1, 6           # 선 굵기 번호 (0.12mm / 0.4mm)
 SOLID, NONE, DOT, DOUBLE = 1, 0, 3, 8
@@ -107,6 +110,7 @@ class Hwp:
         self.active = {}  # 불러온 서식 세트 {기호: 서식} — [불러온 서식 기호] 칸 버튼에서만 씀
         self._set = {}    # 지금 쓰는 세트 (기본 개조식 버튼은 항상 비어 있음 → 보고서 공통 서식)
         self.me = {}  # 내 정보 {dept, title, name, phone, email} — 화면에서 넣어 줌
+        self.font_warn = []  # [(넣으려던 글꼴, 실제로 들어간 글꼴)] — 화면이 안내 후 비움
 
     # ================= 연결 =================
     def _find_running(self):
@@ -331,9 +335,49 @@ class Hwp:
                 its["FontType" + k] = t
             if go(its):
                 FONT_OK[face] = (f, t)
+                self._check_doc_face(face)
                 return True
         trace("글꼴 '{}'을(를) 찾지 못해 글꼴은 그대로 두고 크기·굵기만 적용".format(face))
+        if face in self.DOC_FACES and face not in FONT_WARNED:      # 사업보고서 글꼴이 한글에 없음 → 화면에서 한 번 알림
+            FONT_WARNED.add(face)
+            self.font_warn.append((face, "원래 글꼴 그대로"))
         return go(rest)
+
+    DOC_FACES = ("나눔바른고딕", "나눔스퀘어 ExtraBold", "조선일보명조")   # 사업보고서 글꼴 ([글꼴 설치])
+
+    def _check_doc_face(self, face):
+        """사업보고서 글꼴을 넣었는데 한글이 다른 글꼴로 바꿔 넣었으면 알림 목록에 (같은 글꼴은 한 번만)."""
+        if face not in self.DOC_FACES or face in FONT_WARNED or face in FONT_CHECKED:
+            return
+        FONT_CHECKED.add(face)              # 한 번 확인한 글꼴은 다시 보지 않음 (켜져 있는 동안)
+        h = self.h
+
+        def read():
+            act = h.CreateAction("CharShape")
+            st = act.CreateSet()
+            act.GetDefault(st)
+            return st.Item("FaceNameHangul")
+        try:
+            r = h.GetSelectedPos()
+            sel = bool(r[0]) if isinstance(r, (tuple, list)) else False
+        except Exception:
+            sel = False
+        try:
+            if sel:                          # 고른 글의 첫 글자 뒤에 커서를 두고 실제 글꼴을 읽은 뒤 다시 고름
+                _, sl, sp, so, el, ep, eo = r
+                self.run("Cancel")
+                h.SetPos(sl, sp, so)
+                self.run("MoveRight")
+                got = read()
+                h.SetPos(sl, sp, so)
+                h.SelectText(sp, so, ep, eo)
+            else:
+                got = read()
+        except Exception:
+            return
+        if got and got != face:
+            FONT_WARNED.add(face)
+            self.font_warn.append((face, got))
 
     def para_shape(self, line_spacing=None, align=None, indent=None, left=None,
                    prev=None, nxt=None, break_char=None, condense=None, line_wrap=None):
@@ -543,13 +587,29 @@ class Hwp:
         self.run("ParagraphShapeIndentAtCaret")
         self.run("MoveParaEnd")
 
-    def put_bullet(self, spec, left=None):
-        """커서가 있는 문단 맨 앞 기호를 바꾸고 서식 적용."""
+    def put_bullet(self, spec, left=None, word=None):
+        """커서가 있는 문단 맨 앞 기호를 바꾸고 서식 적용.
+        word가 있고 빈 줄이면 '내용 (휴먼명조 15pt)' 같은 서식 안내를 넣고 골라 둠 (바로 덮어 쓰게)."""
         body = logic.strip_bullet(self.para_text())
         if not self.select_para():
             self.run("MoveParaBegin")
         self.insert(spec["text"] + body)
         self._apply_bullet_style(spec, left)
+        if word and not body.strip():
+            self.insert(logic.spec_guide(word, spec))
+            self._select_after(len(spec["text"]))
+            return True
+        return False
+
+    def _select_para_text(self):
+        """커서 문단 글 전체를 골라 둠 (안내 글을 바로 덮어 쓰게)."""
+        self.run("MoveParaBegin")
+        self.run("MoveSelParaEnd")
+
+    def select_guide(self, text):
+        """문서 처음부터 안내 글을 찾아 골라 둠. 못 찾으면 False."""
+        self.move(2)
+        return self.find(text)
 
     # ---------- 간부회의 자료 서식 ----------
     def _para_has_shape(self):
@@ -582,6 +642,9 @@ class Hwp:
         else:
             self.insert(spec["text"] + body)
         self._apply_bullet_style(spec)
+        if kind != "sec" and not body.strip():       # 빈 줄이면 서식 안내를 넣고 골라 둠
+            self.insert(logic.spec_guide(logic.MEETING_WORD[kind], spec))
+            self._select_after(len(spec["text"]))
 
     def do_biz(self, kind):
         """커서 줄을 사업보고서 서식으로 (kind: ① ■ ○ ※). ①은 위쪽에서 가장 가까운 번호의 다음 번호."""
@@ -589,8 +652,14 @@ class Hwp:
         if kind == "①":
             n = logic.biz_next_number(self.text_before_cursor()[:-1])
             spec["text"] = logic.CIRCLED[n - 1] + " "
-        empty = not logic.strip_bullet(self.para_text()).strip()
-        self.put_bullet(spec)
+        body = logic.strip_bullet(self.para_text())
+        if kind == "※":
+            body = logic.strip_biz_ref(body)
+        empty = not body.strip()
+        if not self.select_para():
+            self.run("MoveParaBegin")
+        self.insert(spec["text"] + body)
+        self._apply_bullet_style(spec)
         if empty:                                   # 빈 줄이면 서식 안내를 넣고 골라 둠 (바로 덮어 쓰기)
             self.insert(logic.BIZ_GUIDE[kind])
             self._select_after(len(spec["text"]))
@@ -689,6 +758,134 @@ class Hwp:
             self._after_table()
         else:
             self.runs("MoveParaBegin", "MoveSelParaEnd")
+
+    # ---------- 사업보고서 Part 1 (주요 활동과 성과, 원본 서식) ----------
+    # 원본 문단: 나눔바른고딕, 양쪽 정렬, 줄간격 160%, 첫 줄 들여쓰기 10pt, 문단 아래 5pt
+    # (이 프로그램의 들여쓰기·간격 값은 원본 문단 모양 값의 두 배로 넣어야 같게 나옴)
+    P1_PARA = dict(line_spacing=160, align=0, indent=20, left=0, prev=0, nxt=10)
+
+    def _p1_line(self, prefix, guide, size, bold=False, strip=None):
+        """커서 줄을 Part 1 문단 서식으로. 빈 줄이면 서식 안내를 넣고 골라 둠."""
+        if self.has_selection():
+            self.run("Cancel")
+        if self.in_table():
+            raise UserError("표 밖에서 눌러 주세요.")
+        body = self.para_text().strip()
+        if strip:
+            body = strip(body).strip()
+        if not self.select_para():
+            self.run("MoveParaBegin")
+        self.insert(prefix + (body or guide))
+        self.select_para()
+        self.char_shape(face="나눔바른고딕", size=size, bold=bold, italic=False, spacing=0, ratio=100)
+        self.char_items({"TextColor": 0x000000})
+        self.para_shape(**self.P1_PARA)
+        self.run("Cancel")
+        self.run("MoveParaEnd")
+        if not body:
+            self._select_after(len(prefix))
+
+    def p1_class(self):
+        """대분류 'Ⅰ. ' — 위쪽 대분류 다음 번호 (나눔바른고딕 24pt)."""
+        cur = self.para_text()
+        roman = logic.p1_next_roman(self.text_before_cursor()[:-1])
+        self._p1_line(roman + ". ", "대분류 (나눔바른고딕 24pt)", 24, strip=logic.strip_roman)
+
+    def p1_title(self):
+        self._p1_line("", "사업 제목 (나눔바른고딕 15pt 굵게)", 15, bold=True)
+
+    def p1_body(self):
+        self._p1_line("", "서술 본문 (나눔바른고딕 10pt)", 10)
+
+    def p1_photo_note(self):
+        self._p1_line("관련사진 : ", "[사진 설명] (나눔바른고딕 10pt)", 10,
+                      strip=lambda t: re.sub(r"^\s*관련사진\s*[:：]?\s*", "", t))
+
+    def _p1_table_line(self):
+        if self.has_selection():
+            self.run("Cancel")
+        if self.in_table():
+            raise UserError("표 밖에서 눌러 주세요.")
+        self._new_line_if_needed()
+        self.para_shape(line_spacing=160, align=3, indent=0, left=0, prev=0, nxt=10)
+
+    def p1_press_box(self):
+        """보도 상자: 점선 1칸 상자(148mm) — 제목 조선일보명조 12pt 굵게 / 본문 조선일보명조 9.5pt."""
+        self._p1_table_line()
+        self.table_create(1, 1, widths=[148])
+        self.cell_block_all()
+        self.char_shape(face="조선일보명조", size=9.5, spacing=-5, ratio=95, normal=True)
+        self.para_shape(line_spacing=150, align=0, indent=0, left=0, prev=0, nxt=0)
+        dash = (2, THIN)
+        self.borders(top=dash, bottom=dash, left=dash, right=dash, color=(0, 0, 0))
+        self.cell_fill(None)
+        self.run("Cancel")
+        self.go_first_cell()
+        self.insert("보도 제목 (조선일보명조 12pt 굵게)")
+        self.select_para()
+        self.char_shape(face="조선일보명조", size=12, bold=True, spacing=0, ratio=100)
+        self.para_shape(line_spacing=160)
+        self.run("Cancel")
+        self.run("MoveParaEnd")
+        self.run("BreakPara")
+        self.insert("보도 본문 (조선일보명조 9.5pt)")
+        self.select_para()
+        self.char_shape(face="조선일보명조", size=9.5, bold=False, spacing=-5, ratio=95)
+        self.para_shape(line_spacing=150)
+        self.run("Cancel")
+        self.go_first_cell()
+        self.runs("MoveParaBegin", "MoveSelParaEnd")
+
+    def p1_photos(self):
+        """사진 칸: 3칸 표(각 49.3mm, 높이 17.5mm) '사진1 / 사진2 / 사진3' — 사진은 직접 넣기."""
+        self._p1_table_line()
+        self.table_create(1, 3, widths=[49.3, 49.3, 49.4], heights=[17.5])
+        self.cell_block_all()
+        self.char_shape(face="나눔바른고딕", size=10, normal=True)
+        self.para_shape(line_spacing=160, align=3, indent=0, left=0, prev=0, nxt=0)
+        line = (SOLID, THIN)
+        self.borders(top=line, bottom=line, left=line, right=line, horz=line, vert=line, color=(0, 0, 0))
+        self.cell_fill(None)
+        try:
+            self.run("TableVAlignCenter")
+        except Exception:
+            pass
+        self.run("Cancel")
+        self.go_first_cell()
+        for i in range(3):
+            if i:
+                self.run("TableRightCell")
+            self.insert("사진{}".format(i + 1))
+        self._after_table()
+
+    def p1_summary(self):
+        """요약 상자: 왼쪽 회색 제목 칸 + 오른쪽 • 목록 (나눔바른고딕 9.5pt, 장평 85%), 위아래 굵은 선."""
+        self._p1_table_line()
+        self.table_create(1, 2, widths=[23.1, 117.9])
+        self.cell_block_all()
+        self.char_shape(face="나눔바른고딕", size=9.5, spacing=-5, ratio=85, normal=True)
+        self.para_shape(line_spacing=125, align=1, indent=0, left=0, prev=0, nxt=0)
+        self.borders(top=(SOLID, THICK), bottom=(SOLID, THICK), left=(NONE, THIN), right=(NONE, THIN),
+                     vert=(SOLID, THIN), color=(0, 0, 0))
+        self.cell_fill(None)
+        try:
+            self.run("TableVAlignCenter")
+        except Exception:
+            pass
+        self.run("Cancel")
+        self.go_first_cell()
+        self.run("TableCellBlock")
+        self.cell_fill((230, 230, 230))
+        self.char_shape(bold=True)
+        self.para_shape(align=3)
+        self.run("Cancel")
+        self.run("TableRightCell")
+        self.insert("\u2022  내용 (나눔바른고딕 9.5pt)")
+        self.run("BreakPara")
+        self.insert("\u2022  내용")
+        self.go_first_cell()
+        self.insert("제목 (9.5pt 굵게)")
+        self.runs("MoveParaBegin", "MoveSelParaEnd")
 
     # ---------- 사업보고서 부록 (원본 '3. 2026 부록' 서식) ----------
     APX_HEAD_W = [21, 79.9, 67.1]      # mm — 번호 | 중분류 | 사업명 (합 168)
@@ -830,7 +1027,7 @@ class Hwp:
         if sym in styles.NUM_LEVEL_KEYS:
             self.do_level(styles.NUM_LEVEL_KEYS.index(sym))
         else:
-            self.put_bullet(spec)
+            self.put_bullet(spec, word=logic.BULLET_WORD.get(sym))
 
     def _box_spec(self, level):
         for k in styles.BOX_LEVEL_KEYS[level]:
@@ -1206,31 +1403,70 @@ class Hwp:
         dst = self._open_copy(template, logic.doc_name("report"))
         self.replace_all("2026. 2. 12", logic.today_text())
         self.replace_all("\U000F03DA", "")
-        # 본문 칸에 □ ○ - · 한 줄씩 미리 넣고 □ 줄 끝에 커서 (보고서 공통 서식)
+        # 제목 칸에 서식 안내, 본문 칸에 □ ○ - · 안내 줄 (보고서 공통 서식) → 제목 안내를 골라 둠
+        tguide = logic.guide("제목", "HY헤드라인M", 18)
         try:
             self.move(2)
             if self.find("제목"):
                 self.run("Cancel")
+                self.run("TableRightCell")
+                if self.in_table() and not self.para_text().strip():
+                    self.insert(tguide)
+                self.run("TableLeftCell")
                 self.run("TableLowerCell")
                 if self.in_table():
-                    first = None
                     for i, sym in enumerate(("□", "○", "-", "·")):
                         if i:
                             self.run("BreakPara")
                         self.do_bullet(sym)
+                        self.run("Cancel")
                         self.run("MoveParaEnd")
-                        if first is None:
-                            first = self.h.GetPos()
-                    if first:
-                        self.h.SetPos(*first)
+            self.select_guide(tguide)
         except Exception:
-            trace("업무보고 □○ 넣기 실패\n" + traceback.format_exc())
+            trace("업무보고 안내 넣기 실패\n" + traceback.format_exc())
         return dst
 
     def do_open_greeting(self, template):
         """인사말씀: 머리 칸(행사명·일시·장소)은 자리 글자, 본문은 비어 있음 → 본문 첫 줄에 커서"""
         dst = self._open_copy(template, logic.doc_name("greeting"))
-        self.move(3)
+        head = ("함초롬돋움", 13, True)
+        self.replace_all("행사명", logic.guide("행사명", *head))
+        self.replace_all("장소", logic.guide("장소", *head))
+        body = logic.guide("본문", "맑은 고딕", 18, True)
+        try:
+            self.move(2)
+            if self.find("박주봉입니다."):
+                self.run("Cancel")
+                self.run("MoveNextParaBegin")
+                if not self.para_text().strip():
+                    self.insert(body)
+            if not self.select_guide(body):
+                self.move(3)
+        except Exception:
+            trace("인사말씀 안내 넣기 실패\n" + traceback.format_exc())
+            self.move(3)
+        return dst
+
+    SCEN_DATE = "2026. 0. 0(요일) 00:00"
+    SCEN_TITLE = "행사명 (15pt 굵게)"      # 머리 칸이 좁아 한 줄에 들어가게 (글꼴은 함초롬돋움)
+    SCEN_PLACE = "장소 (15pt 굵게)"
+
+    def do_open_scenario(self, template):
+        """행사 시나리오: 머리(부제·행사명·일시·장소) 안내 글, 일시는 오늘 날짜 → 행사명 안내를 골라 둠."""
+        dst = self._open_copy(template, logic.doc_name("scenario"))
+        d = datetime.date.today()
+        self.replace_all(self.SCEN_DATE, "{}. {}. {}({}) 00:00".format(d.year, d.month, d.day, "월화수목금토일"[d.weekday()]))
+        if not self.select_guide(self.SCEN_TITLE):
+            self.move(2)
+        return dst
+
+    DUTY_TITLE = "행사명 (굴림체 12pt)"      # 머리 칸이 좁아 한 줄에 들어가게
+
+    def do_open_duty(self, template):
+        """행사 식순 + 업무분장: 날짜는 행사 날짜라 자동으로 넣지 않음 → 행사명 안내를 골라 둠."""
+        dst = self._open_copy(template, logic.doc_name("duty"))
+        if not self.select_guide(self.DUTY_TITLE):
+            self.move(2)
         return dst
 
     def do_open_letter(self, template, lang):
@@ -1244,18 +1480,27 @@ class Hwp:
                               r" \d{1,2}, \d{4}")
         else:
             self.replace_sure("2026年9月30日", logic.date_fmt(d, "ja"), r"\d{4}年\s?\d{1,2}月\s?\d{1,2}日")
-        self.replace_all("(신명조 12 포인트 진하게)", "")
+        # 서식 안내: 제목 칸, 본문 2.(영문·일문은 1.) 과 가. — 수신·참조 칸의 옛 안내는 지움
+        tguide = logic.guide("제목", "한양신명조", 12, True)
+        body = logic.guide("내용", "한양신명조", 12)
+        self.replace_all("(신명조 12 포인트 진하게)", tguide)
+        self.replace_all("2. (신명조 12 포인트)", "2. " + body)
+        self.replace_all("1. (신명조 12 포인트)", "1. " + body)
+        self.replace_first("(신명조 12 포인트)", logic.guide("수신처", "한양신명조", 12))   # 수신(To·宛先) 칸
+        self.replace_first("(신명조 12 포인트)", logic.guide("참조", "한양신명조", 12))     # 참조(Cc·ご担当) 칸
         self.replace_all("(신명조 12 포인트)", "")
         self.fill_me("letter_" + lang)
-        if lang == "ko":                                # 본문 2항 끝에 커서 (1항은 인사말)
-            try:
+        try:
+            if lang == "ko":
                 self.move(2)
-                if self.find("무궁한 발전을 기원합니다."):   # 날짜 "12. "와 헷갈리지 않게 1항을 찾고 다음 줄로
+                if self.find("가."):
                     self.run("Cancel")
-                    self.run("MoveNextParaBegin")
                     self.run("MoveParaEnd")
-            except Exception:
-                pass
+                    self.insert(" " + logic.guide("세부 내용", "한양신명조", 12))
+            if self.select_guide(tguide):               # 제목 안내는 굵게 (덮어 쓰면 굵게 그대로) + 골라 둠
+                self.char_shape(bold=True)
+        except Exception:
+            trace("공문 안내 넣기 실패\n" + traceback.format_exc())
         return dst
 
     def replace_sure(self, find, rep, pattern=None):
@@ -1434,7 +1679,26 @@ class Hwp:
                 self.insert("▸" + vals["person"])
             if self.find("▸032-810") and vals["phone"]:
                 self.insert("▸" + vals["phone"])
-        self.move(2)
+        # 내용 칸 ○ · - 줄과 보도자료 칸에 서식 안내 → ○ 안내를 골라 둠
+        oguide = logic.guide("내용", "맑은 고딕", 12, True)
+        try:
+            self.move(2)
+            if self.find("○"):
+                self.run("Cancel")
+                self.run("MoveParaEnd")
+                self.insert(" " + oguide)
+                self.run("MoveNextParaBegin")
+                if self.para_text().strip() == "-":
+                    self.run("MoveParaEnd")
+                    self.insert(" " + logic.guide("세부 내용", "맑은 고딕", 12))
+                self.run("TableRightCell")
+                if self.in_table() and not self.para_text().strip():
+                    self.insert(logic.guide("배포예정일", "맑은 고딕", 12))
+            if not self.select_guide(oguide):
+                self.move(2)
+        except Exception:
+            trace("배포계획 안내 넣기 실패\n" + traceback.format_exc())
+            self.move(2)
         return dst
 
     def do_open_press(self, template):
@@ -1817,7 +2081,22 @@ class Hwp:
         """법인카드 사용 내역: 사용일시 오늘(요일), 사용자 부서·직위·성명."""
         dst = self._open_copy(template, logic.doc_name("card", self._dept()))
         self.fill_me("card")
-        self.move(2)
+        # 직접 쓰는 칸에 서식 안내 (중고딕 15pt) → 사용일시 안내를 골라 둠
+        first = logic.guide("날짜·시간", "한양중고딕", 15)
+        try:
+            for label, word in (("사용일시", "날짜·시간"), ("사 용 처", "사용처"), ("사용목적", "사용목적"),
+                                ("예산과목", "예산과목"), ("사용금액", "금액")):
+                self.move(2)
+                if self.find(label):
+                    self.run("Cancel")
+                    self.run("TableRightCell")
+                    if self.in_table() and self.para_text().strip() in ("", "원"):
+                        self._cell_put(logic.guide(word, "한양중고딕", 15))
+            if not self.select_guide(first):
+                self.move(2)
+        except Exception:
+            trace("법인카드 안내 넣기 실패\n" + traceback.format_exc())
+            self.move(2)
         return dst
 
     # ---------- 수료증 ----------
@@ -2047,7 +2326,7 @@ class Hwp:
         if not self.in_table():
             raise UserError("표 안에 커서를 두고 눌러 주세요.")
         self.cell_block_all()
-        self.char_shape(face="맑은 고딕", size=12, normal=True)
+        self.char_shape(face=TABLE_FACE, size=TABLE_SIZE, normal=True)
         self.para_shape(line_spacing=160, align=3)      # 인천시·타 기관 관행: 160%, 가운데
         self.borders(top=(SOLID, THICK), bottom=(SOLID, THICK), left=(NONE, THIN), right=(NONE, THIN),
                      horz=(SOLID, THIN), vert=(SOLID, THIN), color=(0, 0, 0))
@@ -2056,15 +2335,15 @@ class Hwp:
         self.go_first_cell()
         self.cell_block_row()
         self.cell_fill(HEAD_BLUE)
-        self.char_shape(bold=True)
+        self.char_shape(size=TABLE_HEAD, bold=True)
         self.borders(bottom=(SOLID, THICK), color=(0, 0, 0))     # 제목줄 아랫선도 굵게
         self.run("Cancel")
         self.go_first_cell()
 
     def style_plain_table(self, lines=True):
-        """일반 표: 맑은 고딕 12 · 160% · 가운데, 제목줄 굵게(색 없음). lines=False 면 선 없음."""
+        """일반 표: 맑은 고딕 12(제목줄 14 굵게) · 160% · 가운데, 색 없음. lines=False 면 선 없음."""
         self.cell_block_all()
-        self.char_shape(face="맑은 고딕", size=12, normal=True)
+        self.char_shape(face=TABLE_FACE, size=TABLE_SIZE, normal=True)
         self.para_shape(line_spacing=160, align=3)
         kind = (SOLID, THIN) if lines else (NONE, THIN)
         self.borders(top=kind, bottom=kind, left=kind, right=kind, horz=kind, vert=kind, color=(0, 0, 0))
@@ -2072,7 +2351,7 @@ class Hwp:
         self.run("Cancel")
         self.go_first_cell()
         self.cell_block_row()
-        self.char_shape(bold=True)
+        self.char_shape(size=TABLE_HEAD, bold=True)
         self.run("Cancel")
         self.go_first_cell()
 
@@ -2392,8 +2671,11 @@ class Hwp:
     def title_box(self, text=None, subtitle=None):
         """인천상의 제목 상자: 위 남색+파랑 띠 / 연회색 칸 / 아래 파랑+남색 띠.
         커서 줄에 글을 써 두고 누르면 그 글이 제목이 됨."""
+        pick = False
         if text is None:
-            text = self._take_line() or "보고서 제목"
+            text = self._take_line()
+            if not text:
+                text, pick = logic.guide("제목", "HY헤드라인M", 24), True
         self._new_line_if_needed()
         self.run("ParagraphShapeAlignCenter")
         self.table_create(3, 2, widths=[37, 133], heights=[1.2, 16.4, 1.2])   # 원본 상자: 띠 약 1.2mm, 회색 칸 약 16.4mm
@@ -2425,54 +2707,50 @@ class Hwp:
         self.para_shape(line_spacing=160, align=3, break_char=0)  # 긴 제목은 낱말 단위로 줄바꿈
         self.run("TableVAlignCenter")
         self.insert(text)
+        tpos = self.h.GetPos()
         if subtitle:  # 표지: 둘째 줄에 보고서 종류 (예: 결 과 보 고 서)
             self.run("BreakPara")
             self.insert(subtitle)
         self._after_table()
+        if pick:                                    # 빈 줄에서 눌렀으면 안내 글을 골라 둠
+            self.h.SetPos(*tpos)
+            self._select_para_text()
 
-    SCHED_W = [34.8, 17.9, 84.3, 25.8]          # 시간표 칸 너비(mm): 시각 | 분 | 내용 | 비고 — 원본 표와 같은 162.8mm
-
-    def schedule_table(self, rows=6):
-        """행사 순서 시간표 틀 (특별강연 양식 모양): 시 간(시각·분) | 내 용 | 비 고.
-        맑은 고딕 13pt, 줄간격 130%, 머리줄 연파랑·굵게, 위아래 굵은 선, 좌우 바깥선 없음, 내용 칸에 ❍"""
+    def _insert_table_form(self, fname, head, guide, skip=0):
+        """forms 안 표 틀(fname)을 커서 자리에 넣고, 머리 칸(head) 바로 아래 칸에 서식 안내를 넣어 골라 둠.
+        skip: 그 칸에 이미 있는 앞 글자 수(❍ 등) — 안내는 그 뒤에."""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "forms", fname)
+        if not os.path.exists(path):
+            raise UserError("표 틀 파일({})을 찾지 못했습니다.".format(fname))
+        if self.has_selection():
+            self.run("Cancel")
+        if self.in_table():
+            raise UserError("표 밖에서 눌러 주세요. (표 안에는 넣지 않습니다)")
         self._new_line_if_needed()
-        self.run("ParagraphShapeAlignCenter")
-        self.table_create(rows + 1, 4, widths=self.SCHED_W, heights=[11.5] * (rows + 1))
-        self.cell_block_all()
-        self.char_shape(face="맑은 고딕", size=13, normal=True)
-        self.para_shape(line_spacing=130, align=3)
-        self.run("TableVAlignCenter")
-        self.borders(top=(SOLID, THICK), bottom=(SOLID, THICK), left=(NONE, THIN), right=(NONE, THIN),
-                     horz=(SOLID, 3), vert=(SOLID, 3), color=(0, 0, 0))
-        self.run("Cancel")
-        # 내용 칸: 왼쪽 정렬 + ❍
-        self.go_first_cell()
-        for _ in range(rows):
-            self.run("TableLowerCell")
-            self.run("TableRightCell")
-            self.run("TableRightCell")
-            self.para_shape(align=1)
-            self.insert("\u274d ")
-            self.run("TableLeftCell")
-            self.run("TableLeftCell")
-            self.insert("~")
-        # 머리줄: 시각·분 칸 합쳐 '시 간', 연파랑, 굵게
-        self.go_first_cell()
-        self.cell_block_row()
-        self.cell_fill(HEAD_BLUE)
-        self.char_shape(bold=True)
-        self.run("Cancel")
-        self.go_first_cell()
-        self.runs("TableCellBlock", "TableCellBlockExtend", "TableRightCell", "TableMergeCell", "Cancel")
-        self.go_first_cell()
-        self.insert("시   간")
-        self.run("TableRightCell")
-        self.insert("내   용")
-        self.run("TableRightCell")
-        self.insert("비  고")
-        # 첫 줄 시각 칸에 커서
-        self.go_first_cell()
-        self.run("TableLowerCell")
+        pos = self.h.GetPos()
+        self._insert_file(path, keep_section=0)
+        end = self.h.GetPos()
+        try:
+            self.h.SetPos(*pos)
+            if self.find(head):
+                self.run("Cancel")
+                self.run("TableLowerCell")
+                self.run("MoveParaEnd")
+                self.insert(guide)
+                self._select_after(skip)
+                return
+        except Exception:
+            trace("표 틀 안내 넣기 실패\n" + traceback.format_exc())
+        self.h.SetPos(*end)
+
+    def schedule_table(self):
+        """행사 시간표 틀 (서식 참고 '시간표' 모양): 시 간(소요) | 내 용(❍) | 비 고 — 6줄, 맑은 고딕,
+        머리줄 연파랑·굵게(14), 본문 12, 머리줄 아래 이중선. 첫 줄 내용 칸 안내를 골라 둠."""
+        self._insert_table_form("schedule.hwp", "내   용", logic.guide("내용", TABLE_FACE, TABLE_SIZE), skip=3)
+
+    def budget_table(self):
+        """예산 표 틀 (서식 참고 '예산' 모양): 항목 | 예산액(원) | 세부 내역 | 비고 + 합계 — 맑은 고딕 머리 14 · 본문 12."""
+        self._insert_table_form("budget.hwp", "세 부 내 역", logic.guide("세부 내역", TABLE_FACE, TABLE_SIZE))
 
     SUMMARY_PH = "요지를 입력하세요"
 
@@ -2490,8 +2768,9 @@ class Hwp:
         self._new_line_if_needed()
         self._insert_file(path, keep_section=0)
         pos = self.h.GetPos()
-        if text and text != self.SUMMARY_PH:
-            self.replace_all(self.SUMMARY_PH, text)
+        sguide = logic.guide("요지", "휴먼명조", 14, True)
+        pick = not text or text == self.SUMMARY_PH or text == sguide
+        self.replace_all(self.SUMMARY_PH, sguide if pick else text)
         try:
             self.h.SetPos(*pos)
         except Exception:
@@ -2500,6 +2779,10 @@ class Hwp:
         self.run("BreakPara")
         self.char_shape(face="휴먼명조", size=15, bold=False)
         self.para_shape(line_spacing=160, align=0, indent=0, left=0, prev=0)
+        if pick:                                    # 요지를 안 썼으면 상자 속 안내 글을 골라 둠
+            here = self.h.GetPos()
+            if not self.find(sguide, forward=False):
+                self.h.SetPos(*here)
 
     def date_line(self):
         """작성일 줄: 오늘 날짜(요일), 부서 — 오른쪽 정렬, 맑은 고딕 12pt, 140%"""
@@ -2522,7 +2805,10 @@ class Hwp:
         """큰 제목: 남색 칸 흰 글자 Ⅰ + 제목 + 아래 밑줄, HY헤드라인M 16pt 180%"""
         if text is None:
             t = self._take_line()
-            text = logic.strip_bullet(t).strip() if t else "제목"
+            text = logic.strip_bullet(t).strip() if t else ""
+        pick = not text
+        if pick:
+            text = logic.guide("제목", "HY헤드라인M", 16)
         lines = self.text_before_cursor()
         num = logic.next_roman(lines)
         self._new_line_if_needed()
@@ -2548,7 +2834,11 @@ class Hwp:
         self.borders(bottom=(SOLID, THIN), color=(0, 0, 0))
         self.run("Cancel")
         self.insert(text)
+        tpos = self.h.GetPos()
         self._after_table()
+        if pick:
+            self.h.SetPos(*tpos)
+            self._select_para_text()
 
     def report_frame(self):
         self.report_build("보고서 제목", "요지를 입력하세요", ["사업개요", "세부 추진계획", "소요예산(안)"],
@@ -2575,7 +2865,7 @@ class Hwp:
             self.run("BreakPara")
             self.char_shape(color=(0, 0, 0))
         self._blank_lines(8)
-        self.title_box(title or "보고서 제목", subtitle=self.spaced(kind) if kind else None)
+        self.title_box(title or logic.guide("제목", "HY헤드라인M", 24), subtitle=self.spaced(kind) if kind else None)
         self._blank_lines(14)
         logo = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "logo_kor.jpg")
         self.para_shape(align=3)
@@ -2642,7 +2932,9 @@ class Hwp:
         first = None
         keys = ["□", "○", "-", "·"]
         for i, k in enumerate(keys):
-            self.put_bullet(logic.BULLETS[k])
+            if self.put_bullet(logic.BULLETS[k], word=logic.BULLET_WORD[k]):
+                self.run("Cancel")
+                self.run("MoveParaEnd")
             if i == 0:
                 first = self.h.GetPos()
             if i < len(keys) - 1 or last_break:
@@ -2655,7 +2947,8 @@ class Hwp:
         if new_doc:
             self.new_doc()
         self.page_margins()
-        self.title_box(title or "보고서 제목")
+        tguide = logic.guide("제목", "HY헤드라인M", 24)
+        self.title_box(title or tguide)
         self.date_line()
         if summary:
             self.summary_line(summary)
@@ -2666,9 +2959,13 @@ class Hwp:
                 pos = self._bullet_set(last_break=True)
                 if first is None:
                     first = pos
+        if not title:                               # 제목을 비워 두었으면 제목 안내 글을 골라 둠
+            if self.select_guide(tguide):
+                return
         if first is not None:
             try:
                 self.h.SetPos(*first)
+                self._select_after(len(logic.BULLETS["□"]["text"]))
             except Exception:
                 pass
 
