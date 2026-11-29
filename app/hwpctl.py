@@ -532,7 +532,7 @@ class Hwp:
         if left is None:
             left = spec.get("left", 0)
         self.para_shape(line_spacing=spec.get("spacing", 160), indent=0, left=left,
-                        prev=spec.get("prev", 0), align=spec.get("align", 0))
+                        prev=spec.get("prev", 0), nxt=spec.get("next"), align=spec.get("align", 0))
         self.run("Cancel")
         self._indent_after(len(spec["text"]))
 
@@ -582,6 +582,224 @@ class Hwp:
         else:
             self.insert(spec["text"] + body)
         self._apply_bullet_style(spec)
+
+    def do_biz(self, kind):
+        """커서 줄을 사업보고서 서식으로 (kind: ① ■ ○ ※). ①은 위쪽에서 가장 가까운 번호의 다음 번호."""
+        spec = dict(logic.BIZ[kind])
+        if kind == "①":
+            n = logic.biz_next_number(self.text_before_cursor()[:-1])
+            spec["text"] = logic.CIRCLED[n - 1] + " "
+        empty = not logic.strip_bullet(self.para_text()).strip()
+        self.put_bullet(spec)
+        if empty:                                   # 빈 줄이면 서식 안내를 넣고 골라 둠 (바로 덮어 쓰기)
+            self.insert(logic.BIZ_GUIDE[kind])
+            self._select_after(len(spec["text"]))
+
+    def _select_after(self, n):
+        """커서 문단에서 앞 n글자(기호) 뒤부터 끝까지 골라 둠 — 안내 글을 바로 덮어 쓰게."""
+        self.run("MoveParaBegin")
+        for _ in range(n):
+            self.run("MoveRight")
+        self.run("MoveSelParaEnd")
+
+    def do_biz_block(self, kind):
+        """사업보고서 유형별 한 묶음(① ■ ○ ※)을 커서 다음 줄부터 넣고, 커서는 ① 줄 끝(사업명 쓸 자리)에."""
+        if self.has_selection():
+            self.run("Cancel")
+        if self.in_table():
+            raise UserError("표 밖에서 눌러 주세요. (표 안에는 묶음을 넣지 않습니다)")
+        cur = self.para_text()
+        before = self.text_before_cursor()[:-1] + ([cur] if cur.strip() else [])
+        n = logic.biz_next_number(before)
+        if cur.strip():
+            self.run("MoveParaEnd")
+            self.run("BreakPara")
+        first = None
+        fresh = True            # 지금 줄이 비어 있는 새 줄인지 (표 뒤에는 이미 새 줄이 생김)
+        for sym, body in logic.BIZ_BLOCKS[kind]:
+            if not fresh:
+                self.run("MoveParaEnd")
+                self.run("BreakPara")
+            if sym == "표":
+                self.biz_table(after=True)
+                fresh = True
+                continue
+            if sym == "빈":                    # 원본처럼 ※ 부록 앞 빈 줄
+                self.para_shape(indent=0, left=0, prev=0, nxt=0)
+                fresh = False
+                continue
+            fresh = False
+            spec = dict(logic.BIZ[sym])
+            if sym == "①":
+                spec["text"] = logic.CIRCLED[n - 1] + " "
+            self.insert(spec["text"] + body)
+            self._apply_bullet_style(spec)
+            if first is None:
+                first = self.h.GetPos()
+        if fresh:                          # 묶음이 표로 끝나면 표 뒤에 생긴 빈 줄을 없앰
+            try:
+                if not self.para_text().strip():
+                    self.run("DeleteBack")
+            except Exception:
+                pass
+        try:
+            self.h.SetPos(*first)
+            self._select_after(len(logic.CIRCLED[n - 1] + " "))
+        except Exception:
+            pass
+
+    BIZ_TABLE_W = [48, 118]       # mm — 원본 실적 표 대부분: 본문 왼쪽 끝부터 구분 48 + 실적 118
+
+    def biz_table(self, rows=3, after=False):
+        """사업보고서 실적 표: 구분 | ○○년 실적 + 빈 줄 (머리줄 회색 #E6E6E6, 0.15mm 실선, 나눔바른고딕 11pt).
+        after=True 면 표 뒤 새 줄로 나감, 아니면 첫 빈 칸에 커서."""
+        if self.has_selection():
+            self.run("Cancel")
+        if self.in_table():
+            raise UserError("표 밖에서 눌러 주세요.")
+        if self.para_text().strip():
+            self.run("MoveParaEnd")
+            self.run("BreakPara")
+        self.char_shape(face="나눔바른고딕", size=11, normal=True)
+        self.para_shape(line_spacing=160, indent=0, left=0, prev=2, nxt=4, align=0)
+        self.table_create(rows + 1, 2, widths=self.BIZ_TABLE_W)
+        self.cell_block_all()
+        self.char_shape(face="나눔바른고딕", size=11, normal=True)
+        self.para_shape(line_spacing=160, align=3, indent=0, left=0, prev=0, nxt=0)
+        line = (SOLID, 2)                                   # 2 = 0.15mm
+        self.borders(top=line, bottom=line, left=line, right=line, horz=line, vert=line, color=(0, 0, 0))
+        self.cell_fill(None)
+        try:
+            self.run("TableVAlignCenter")
+        except Exception:
+            pass
+        self.run("Cancel")
+        self.go_first_cell()
+        self.cell_block_row()
+        self.cell_fill((230, 230, 230))
+        self.run("Cancel")
+        self.go_first_cell()
+        self.insert("구  분")
+        self.run("TableRightCell")
+        self.insert("{}년 실적".format(datetime.date.today().year))
+        self.go_first_cell()
+        self.run("TableLowerCell")
+        self.insert("나눔바른고딕 11pt")
+        if after:
+            self._after_table()
+        else:
+            self.runs("MoveParaBegin", "MoveSelParaEnd")
+
+    # ---------- 사업보고서 부록 (원본 '3. 2026 부록' 서식) ----------
+    APX_HEAD_W = [21, 79.9, 67.1]      # mm — 번호 | 중분류 | 사업명 (합 168)
+    APX_LAVENDER = (233, 233, 245)     # #E9E9F5 — 자료 제목 줄
+    APX_GRAY = (242, 242, 242)         # #F2F2F2 — 부록 표 머리줄
+
+    def _apx_check(self):
+        if self.has_selection():
+            self.run("Cancel")
+        if self.in_table():
+            raise UserError("표 밖에서 눌러 주세요.")
+        self._new_line_if_needed()
+        self.para_shape(line_spacing=160, align=0, indent=0, left=0, prev=0, nxt=0)
+
+    def appendix_head(self, code="", mid="", name="", title=""):
+        """부록 머리 상자: 윗줄 번호 | 중분류 | 사업명, 아랫줄 자료 제목(연보라·굵게). 나눔바른고딕 12pt."""
+        self._apx_check()
+        self.table_create(2, 3, widths=self.APX_HEAD_W, heights=[8.2, 8.2])
+        self.cell_block_all()
+        self.char_shape(face="나눔바른고딕", size=12, normal=True)
+        self.para_shape(line_spacing=160, align=3, indent=0, left=0, prev=0, nxt=0)
+        self.borders(top=(SOLID, THICK), bottom=(SOLID, THICK), left=(SOLID, THICK), right=(SOLID, THICK),
+                     horz=(SOLID, THIN), vert=(SOLID, THIN), color=(0, 0, 0))
+        self.cell_fill(None)
+        try:
+            self.run("TableVAlignCenter")
+        except Exception:
+            pass
+        self.run("Cancel")
+        self.go_first_cell()
+        self.run("TableLowerCell")
+        self.runs("TableCellBlock", "TableCellBlockExtend", "TableRightCell", "TableRightCell", "TableMergeCell", "Cancel")
+        self.go_first_cell()
+        self.run("TableLowerCell")
+        self.run("TableCellBlock")
+        self.cell_fill(self.APX_LAVENDER)
+        self.char_shape(bold=True)
+        self.run("Cancel")
+        self.go_first_cell()
+        self.insert(code or "번호 (나눔바른고딕 12pt)")
+        self.run("TableRightCell")
+        self.insert(mid or "중분류 (나눔바른고딕 12pt)")
+        self.run("TableRightCell")
+        self.insert(name or "사업명 (나눔바른고딕 12pt)")
+        self.go_first_cell()
+        self.run("TableLowerCell")
+        self.insert(title or "자료 제목 (나눔바른고딕 12pt 굵게)")
+        if code or mid or name or title:
+            self._after_table()
+        else:                                       # 빈 틀: 번호 칸 안내 글을 골라 둠 (바로 덮어 쓰기)
+            self.go_first_cell()
+            self.runs("MoveParaBegin", "MoveSelParaEnd")
+
+    def appendix_style(self):
+        """커서가 있는 표를 부록 표 모양으로: 나눔바른고딕 10pt · 125% · 가운데, 머리줄 회색,
+        위아래 0.4mm, 좌우 선 없음, 안쪽 0.12mm. (엑셀에서 붙여 넣은 표에 써도 됨)"""
+        if not self.in_table():
+            raise UserError("부록 표로 바꿀 표 안에 커서를 두고 눌러 주세요.")
+        self.cell_block_all()
+        self.char_shape(face="나눔바른고딕", size=10, normal=True)
+        self.para_shape(line_spacing=125, align=3, indent=0, left=0, prev=0, nxt=0)
+        self.borders(top=(SOLID, THICK), bottom=(SOLID, THICK), left=(NONE, THIN), right=(NONE, THIN),
+                     horz=(SOLID, THIN), vert=(SOLID, THIN), color=(0, 0, 0))
+        self.cell_fill(None)
+        try:
+            self.run("TableVAlignCenter")
+        except Exception:
+            pass
+        self.run("Cancel")
+        self.go_first_cell()
+        self.cell_block_row()
+        self.cell_fill(self.APX_GRAY)
+        self.run("Cancel")
+        self.go_first_cell()
+
+    APX_TABLE_W = [12, 39, 39, 39, 39]   # mm — 빈 부록 표 5칸 (no 칸만 좁게, 합 168)
+
+    def appendix_table(self, rows=3):
+        """빈 부록 목록 표: 회색 머리줄 + 빈 줄 3개, 5칸, 폭 168mm. 커서는 머리줄 첫 칸."""
+        self._apx_check()
+        self.table_create(rows + 1, len(self.APX_TABLE_W), widths=self.APX_TABLE_W)
+        self.appendix_style()
+        self.insert("나눔바른고딕 10pt")
+        self.runs("MoveParaBegin", "MoveSelParaEnd")
+
+    APX_BOX_LINES = ["[소제목] 나눔바른고딕 10pt 굵게",
+                     "- 본문 : 나눔바른고딕 10pt",
+                     "* 참고 : 나눔바른고딕 10pt"]
+
+    def fulltext_box(self):
+        """부록 [내용] 상자: 1칸 상자 + 서식 안내 예시 3줄 (원본 부록과 같은 나눔바른고딕 10pt · 자간 -5 · 장평 95% · 125%).
+        예시 글을 지우고 덮어 쓰면 됨. 커서는 첫 줄."""
+        self._apx_check()
+        self.table_create(1, 1, widths=[168])
+        self.cell_block_all()
+        self.char_shape(face="나눔바른고딕", size=10, spacing=-5, ratio=95, normal=True)
+        self.para_shape(line_spacing=125, align=1, indent=0, left=0, prev=0, nxt=0)
+        line = (SOLID, THIN)
+        self.borders(top=line, bottom=line, left=line, right=line, color=(0, 0, 0))
+        self.cell_fill(None)
+        self.run("Cancel")
+        self.go_first_cell()
+        for i, text in enumerate(self.APX_BOX_LINES):
+            if i:
+                self.run("MoveParaEnd")
+                self.run("BreakPara")
+            self.insert(text)
+            self.select_para()
+            self.char_shape(face="나눔바른고딕", size=10, spacing=-5, ratio=95, bold=(i == 0))
+            self.run("Cancel")
+        self.go_first_cell()
 
     def do_press_tag(self):
         """커서 자리에 보라색 '보도' 글상자를 넣음 (간부회의 자료 원본에서 떠 온 그대로)."""

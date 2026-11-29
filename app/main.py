@@ -79,25 +79,38 @@ MUTED = "#8694b6"       # 보조 글자
 OK_GREEN = "#1e9e6a"
 FONT = ("맑은 고딕", 9)
 
-# 업데이트·안내 창 글꼴: 프리텐다드(OFL)를 줄인 InchamSans — 설치하지 않고 이 프로그램 안에서만 불러 씀
+# 화면 글꼴: 프리텐다드 (load_ui_fonts 가 FONT·FONT_S·FONT_B·FONT_T 를 바꿔 줌)
 UI_FAMILY = {"r": "맑은 고딕", "s": "맑은 고딕", "b": "맑은 고딕"}
 
 
 def load_ui_fonts(root):
+    """화면 글꼴: 프리텐다드(OFL) — 설치하지 않고 이 프로그램 안에서만 불러 씀.
+    assets\\uifonts 의 정식 프리텐다드 → 없으면 예전 InchamSans(줄인 프리텐다드) → 없으면 맑은 고딕."""
+    global FONT, FONT_S, FONT_B, FONT_T
     try:
         import ctypes
         import tkinter.font as tkfont
-        d = os.path.join(APP, "assets", "fonts")
-        for f in ("InchamSans-Regular.ttf", "InchamSans-SemiBold.ttf", "InchamSans-Bold.ttf"):
-            p = os.path.join(d, f)
-            if os.path.exists(p):
-                ctypes.windll.gdi32.AddFontResourceExW(p, 0x10, 0)     # 0x10 = 이 프로그램에서만
+        for sub, files in (("uifonts", ("Pretendard-Regular.otf", "Pretendard-Medium.otf", "Pretendard-SemiBold.otf",
+                                         "Pretendard-Bold.otf")),
+                           ("fonts", ("InchamSans-Regular.ttf", "InchamSans-SemiBold.ttf", "InchamSans-Bold.ttf"))):
+            for f in files:
+                p = os.path.join(APP, "assets", sub, f)
+                if os.path.exists(p):
+                    ctypes.windll.gdi32.AddFontResourceExW(p, 0x10, 0)     # 0x10 = 이 프로그램에서만
         fams = set(tkfont.families(root))
-        if "InchamSans" in fams:
-            UI_FAMILY.update({"r": "InchamSans", "b": "InchamSans",
-                              "s": "InchamSans SemiBold" if "InchamSans SemiBold" in fams else "InchamSans"})
+        for fam in ("Pretendard", "InchamSans"):
+            if fam in fams:
+                semi = fam + " SemiBold"
+                UI_FAMILY.update({"r": fam, "b": fam, "s": semi if semi in fams else fam})
+                break
     except Exception:
         pass
+    fam = UI_FAMILY["r"]
+    try:   # 기본 글자는 한 단계 굵게(Medium) — 보통(Regular)은 화면에서 희미해 보임
+        med = fam + " Medium" if (fam + " Medium") in fams else fam
+    except Exception:
+        med = fam
+    FONT, FONT_S, FONT_B, FONT_T = (med, 9), (med, 8), (fam, 9, "bold"), (fam, 10, "bold")
 
 
 def uf(size, w="r", underline=False):
@@ -112,6 +125,63 @@ FONT_S = ("맑은 고딕", 8)
 FONT_B = ("맑은 고딕", 9, "bold")
 FONT_T = ("맑은 고딕", 10, "bold")
 FORMS = os.path.join(APP, "forms")
+DOCFONTS = os.path.join(APP, "assets", "docfonts")   # 문서용 글꼴 (나눔바른고딕·나눔스퀘어·조선일보명조) — [글꼴 설치] 버튼
+
+
+def install_doc_fonts():
+    """assets\\docfonts 의 글꼴 중 이 PC에 없는 것만 이 사용자 계정에 설치 (관리자 권한 필요 없음).
+    돌려줌: (새로 설치한 파일들, 이미 있던 파일들)"""
+    import shutil
+    import winreg
+    import ctypes
+    win = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
+    user = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts")
+    reg = r"Software\Microsoft\Windows NT\CurrentVersion\Fonts"
+    have = set()
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            k = winreg.OpenKey(root, reg)
+        except OSError:
+            continue
+        i = 0
+        while True:
+            try:
+                _, data, _ = winreg.EnumValue(k, i)
+            except OSError:
+                break
+            i += 1
+            have.add(os.path.basename(str(data)).lower())
+    for d in (win, user):
+        try:
+            have.update(f.lower() for f in os.listdir(d))
+        except OSError:
+            pass
+    files = sorted(f for f in os.listdir(DOCFONTS) if f.lower().endswith((".ttf", ".otf"))) if os.path.isdir(DOCFONTS) else []
+    if not files:
+        raise RuntimeError("프로그램 안에 글꼴 파일이 없습니다.")
+    new, old = [], []
+    for f in files:
+        if f.lower() in have:
+            old.append(f)
+            continue
+        os.makedirs(user, exist_ok=True)
+        dst = os.path.join(user, f)
+        shutil.copy2(os.path.join(DOCFONTS, f), dst)
+        k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, reg)
+        kind = "OpenType" if f.lower().endswith(".otf") else "TrueType"
+        winreg.SetValueEx(k, "{} ({})".format(os.path.splitext(f)[0], kind), 0, winreg.REG_SZ, dst)
+        try:
+            ctypes.windll.gdi32.AddFontResourceW(dst)
+        except Exception:
+            pass
+        new.append(f)
+    if new:
+        try:  # 열려 있는 프로그램들에 글꼴이 바뀌었다고 알림
+            ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001D, 0, 0, 0x0002, 1000, None)
+        except Exception:
+            pass
+    return new, old
+
 PRIMARY_BG = "#e8edf8"  # 예전 '주요 버튼' 표시 색 → 남색 버튼으로 그림
 
 
@@ -351,6 +421,7 @@ class App:
         self.build_profile(root)
         self.nb = ttk.Notebook(root)
         self.nb.pack(fill="both", padx=8, pady=(6, 0))
+        self.nb.bind("<<NotebookTabChanged>>", lambda e: self.root.after_idle(self.fit_tab), add="+")
 
         self.build_tabs()
         self.refresh_sets()
@@ -367,15 +438,70 @@ class App:
         root.after(300, self.startup)
 
     # ---------------- 공통 ----------------
+    def fit_tab(self):
+        """탭 높이를 지금 보이는 탭에 맞춤 (묶음을 접으면 창도 줄어듦)."""
+        try:
+            cur = self.nb.nametowidget(self.nb.select())
+            self.root.update_idletasks()
+            self.nb.configure(height=cur.winfo_reqheight())
+        except Exception:
+            pass
+
     def tab(self, name):
         f = tk.Frame(self.nb, bg=SHELL, padx=0, pady=4)
         self.nb.add(f, text=name)
         return f
 
-    def group(self, parent, title, buttons, cols=4, height=None):
-        """height: 버튼 높이(글줄 수). 주면 그 칸 버튼을 모두 같은 높이로."""
-        f = tk.LabelFrame(parent, text=" " + title + " ", font=FONT_B, fg=NAVY, bg=BG, padx=3, pady=1)
-        f.pack(fill="x", pady=(0, 3))
+    def fold_box(self, parent, title, title_button=None, padx=3, pady=1):
+        """접을 수 있는 묶음 상자 → (상자, 안쪽 틀). 제목(▾/▸)을 누르면 접고 펴고, 접은 상태는 기억함.
+        title_button: (글, 함수, 설명) — 제목 바로 옆에 작은 버튼."""
+        key = title.split(" · ")[0].strip()
+        state = {"open": key not in self.store.get("folded", {})}
+        f = tk.Frame(parent, bg=BG, highlightthickness=1, highlightbackground=LINE, highlightcolor=LINE,
+                     padx=max(padx, 5), pady=max(pady, 2))     # 흰 카드 (접어도 제목 줄은 남음)
+        lw = tk.Frame(f, bg=BG)
+        lw.pack(fill="x")
+        arrow = tk.Label(lw, text="▾" if state["open"] else "▸", font=FONT_B, fg=NAVY, bg=BG, cursor="hand2")
+        arrow.pack(side="left")
+        lab = tk.Label(lw, text=title + " ", font=FONT_B, fg=NAVY, bg=BG, cursor="hand2")
+        lab.pack(side="left")
+        if title_button:
+            tb = tk.Button(lw, text=title_button[0], font=FONT, bg="#e8edf8", fg=NAVY, padx=4, pady=0, bd=1,
+                           command=title_button[1])
+            tb.pack(side="left")
+            tb.bind("<Enter>", lambda e, t=title_button[2], l=title_button[0]: self.tip.config(text="{} : {}".format(l, t)), add="+")
+            tb.bind("<Leave>", self._tip_reset, add="+")
+        body = tk.Frame(f, bg=BG)
+        if state["open"]:
+            body.pack(fill="x")
+
+        def toggle(event=None):
+            fd = self.store.setdefault("folded", {})
+            state["open"] = not state["open"]
+            if state["open"]:
+                body.pack(fill="x")
+                fd.pop(key, None)
+            else:
+                body.pack_forget()
+                fd[key] = True
+            arrow.config(text="▾" if state["open"] else "▸")
+            self.root.after_idle(self.fit_tab)
+            try:
+                styles.save(self.store)
+            except Exception:
+                pass
+
+        for wdg in (arrow, lab):
+            wdg.bind("<Button-1>", toggle)
+            wdg.bind("<Enter>", lambda e, t=title: self.tip.config(text="{} : 제목을 누르면 접고 펼칩니다".format(t)), add="+")
+            wdg.bind("<Leave>", self._tip_reset, add="+")
+        return f, body
+
+    def group(self, parent, title, buttons, cols=4, height=None, title_button=None):
+        """height: 버튼 높이(글줄 수). 주면 그 칸 버튼을 모두 같은 높이로.
+        title_button: (글, 함수, 설명) — 묶음 제목 바로 옆에 작은 버튼. 제목을 누르면 접힘."""
+        box, f = self.fold_box(parent, title, title_button)
+        box.pack(fill="x", pady=(0, 3))
         if buttons and isinstance(buttons[0], list):    # 줄마다 따로: [[줄1 버튼들], [줄2 버튼들]]
             for row in buttons:
                 rf = tk.Frame(f, bg=BG)
@@ -625,6 +751,18 @@ class App:
         w.geometry("{}x{}+{}+{}".format(W, H, max(0, x), max(0, y)))
         w.lift()
         w.focus_force()
+
+    def do_install_fonts(self):
+        try:
+            new, old = install_doc_fonts()
+        except Exception as e:
+            self.notice("글꼴을 설치하지 못했습니다", str(e), ok=False)
+            return
+        if new:
+            self.notice("글꼴을 설치했습니다",
+                        "새로 설치: {}개 (이미 있던 글꼴 {}개)\n한글이 켜져 있으면 한글을 껐다 켜야 새 글꼴이 보입니다.".format(len(new), len(old)))
+        else:
+            self.notice("이미 설치되어 있습니다", "사업보고서 글꼴이 이 PC에 모두 있습니다.")
 
     def notice(self, title, msg, ok=True, parent=None, wait=False):
         """작은 안내 창 — 업데이트 창과 같은 모양 (연한 머리 + 로고 + 내용 + 확인).
@@ -969,11 +1107,28 @@ class App:
             ("· 내용", lambda: h.do_meeting("·"), "내용 줄 — 검정 · (맑은 고딕 15)"),
             ("▶ 추진사항", lambda: h.do_meeting("▶"), "추진사항 줄 — 빨간 ▶ 추진사항 : (맑은 고딕 14). 내용만 써 두고 눌러도 됨", {"fg": "#ff0000"}),
         ], cols=4)
+        self.group(t, "사업보고서", [[
+            ("일반 사업", lambda: h.do_biz_block("일반 사업"), "한 묶음: ① / ■ 사업개요(○ 기간·장소·대상) / ■ 주요 추진내용(○ 3줄) / ■ 주요 추진실적(○ 3줄 + 실적 표)", {"bg": PRIMARY_BG, "font": FONT_B}),
+            ("행사", lambda: h.do_biz_block("행사"), "한 묶음: ① / ■ 행사개요(○ 일시·장소·참석) / ■ 주요 추진내용(○ 3줄)", {"bg": PRIMARY_BG, "font": FONT_B}),
+            ("조사", lambda: h.do_biz_block("조사"), "한 묶음: ① / ■ 조사개요(○ 조사기간·대상·방법) / ■ 주요 조사결과(○ 3줄 + 실적 표) / ※ 부록", {"bg": PRIMARY_BG, "font": FONT_B}),
+            ("건의", lambda: h.do_biz_block("건의"), "한 묶음: ① / ■ 건의 개요(○ 건의일·건의처) / ■ 현황 및 문제점 / ■ 건의내용 / ■ 건의결과 및 후속경과 / ※ 부록", {"bg": PRIMARY_BG, "font": FONT_B}),
+        ], [
+            ("① 사업명", lambda: h.do_biz("①"), "사업명 줄 — ① ② ③ 번호 자동 (위에 ①이 있으면 ②) · 나눔바른고딕 14pt 굵게, 문단 위 40pt"),
+            ("■ 항목", lambda: h.do_biz("■"), "항목 줄 — ■ 나눔바른고딕 13pt 굵게"),
+            ("○ 내용", lambda: h.do_biz("○"), "내용 줄 — ○ 나눔바른고딕 12pt"),
+            ("※ 참고", lambda: h.do_biz("※"), "참고 줄 — ※ 조선일보명조 10pt, 짙은 회색"),
+            ("실적 표", h.biz_table, "구분 | 올해 실적 표 (머리줄 회색, 나눔바른고딕 11pt, 원본과 같은 폭 166mm) — 줄은 [표] 탭에서 더하기·빼기"),
+        ], [
+            ("부록 머리", h.appendix_head, "빈 부록 머리 상자: 번호 | 중분류 | 사업명 + 자료 제목(연보라) — 한글에서 바로 입력"),
+            ("부록 표", h.appendix_table, "빈 부록 표: 회색 머리줄 + 빈 줄 3개, 5칸 (나눔바른고딕 10pt) — 칸·줄은 [표] 탭에서 더하기·빼기"),
+            ("내용", h.fulltext_box, "부록 내용 상자: 1칸 상자 + 서식 안내 예시 (나눔바른고딕 10pt, 자간 -5, 장평 95%, 125%) — 예시를 지우고 덮어 쓰기"),
+        ]], title_button=("글꼴 설치", self.do_install_fonts,
+                          "사업보고서 글꼴(나눔바른고딕·나눔스퀘어·조선일보명조) 중 이 PC에 없는 것만 설치"))
         self.group(t, "예산", [
             ("예산코드 찾기 ▸", self.dlg_budget, "예산과목·코드 찾기 (과목명·코드·부서로 검색, 커서 자리에 넣기·복사)", {"raw": True}),
         ], cols=4)
-        mf = tk.LabelFrame(t, text=" 내 서식 (부서 양식 등록 → 다음부터 바로 열기) ", font=FONT_B, fg=NAVY, bg=BG, padx=4, pady=2)
-        mf.pack(fill="x", pady=2)
+        mbox, mf = self.fold_box(t, "내 서식 (부서 양식 등록 → 다음부터 바로 열기)", padx=4, pady=2)
+        mbox.pack(fill="x", pady=2)
         bar = tk.Frame(mf, bg=BG)
         bar.pack(fill="x")
         for lab, cmd, tip, opt in (
