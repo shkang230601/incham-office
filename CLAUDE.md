@@ -36,4 +36,7 @@
 - 사용자 데이터(내 정보·내 서식·최근 기호)는 `%APPDATA%` 에 있어 업데이트와 무관.
 - PC의 파이썬에는 openpyxl이 없다 → `app/vendor/`(openpyxl, et_xmlfile)에 넣어 두고 main.py가 sys.path 에 추가함 (3.3부터).
 - device_commit_files 는 같은 stagedPath 를 다시 쓰면 옛 내용이 갈 때가 있음 → 매번 새 폴더/이름으로 올린다.
+- 큰 파일(첫 설치용 zip 30MB 이상)은 device_commit_files 가 stagedPath 로 실패함 → SendUserFile 로 보낸 뒤 fileUuid 로 저장.
+- 글꼴: `assets/uifonts`(프리텐다드, 화면용, 3.5부터) · `assets/docfonts`(사업보고서 글꼴, [글꼴 설치] 버튼) 는 업데이트에 포함. `assets/fonts`(InchamSans)는 잠겨서 업데이트에서 뺌.
+- 저장소는 `git config core.fileMode false` (안 하면 모든 파일이 바뀐 것으로 보임).
 - 3.1 배포 시점에 사용자 PC는 시험 때문에 3.1.1 로 표시됨(내용은 3.1과 같음) → 다음 정식 버전은 3.2 이상.
