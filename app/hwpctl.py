@@ -797,6 +797,20 @@ class Hwp:
     def p1_body(self):
         self._p1_line("", "서술 본문 (나눔바른고딕 10pt)", 10)
 
+    def p1_photo(self):
+        """사진: 사진 3칸 표 + 바로 아래 '관련사진 : [사진 설명]' 줄을 한 번에.
+        줄에 설명을 써 두고 누르면 그 글이 사진 설명이 됨. 빈 줄이면 설명 안내를 골라 둠."""
+        if self.has_selection():
+            self.run("Cancel")
+        if self.in_table():
+            raise UserError("표 밖에서 눌러 주세요.")
+        note = self._take_line() or ""
+        note = re.sub(r"^\s*관련사진\s*[:：]?\s*", "", note).strip()
+        self.p1_photos()
+        if note:
+            self.insert(note)
+        self.p1_photo_note()
+
     def p1_photo_note(self):
         self._p1_line("관련사진 : ", "[사진 설명] (나눔바른고딕 10pt)", 10,
                       strip=lambda t: re.sub(r"^\s*관련사진\s*[:：]?\s*", "", t))
