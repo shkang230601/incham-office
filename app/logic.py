@@ -47,12 +47,14 @@ MEETING = {
 # 사업보고서(사업실적 보고) 서식 — 원본 보고서 그대로 (프로그램 쪽 left·prev 값 = 원본 문단 모양 값)
 # left = 기호 자리(첫 줄 시작), 둘째 줄은 기호 뒤 글자에 맞춤(내어쓰기)
 _BZ = {"face": "나눔바른고딕", "ratio": 100, "color": 0x000000}
-BIZ = {
-    "①": dict(_BZ, text="① ", size=14, bold=True, spacing=180, prev=80, left=160),            # 사업명 (번호 자동)
-    "■": dict(_BZ, text="■ ", size=13, bold=True, spacing=160, prev=10, left=200),            # 항목
-    "○": dict(_BZ, text="○ ", size=12, bold=False, spacing=160, prev=0, next=4, left=240),    # 내용
+BIZ = {   # 2026 새 서식 — hang: 내어쓰기(pt, 둘째 줄부터), align 1 = 왼쪽
+    "①": dict(_BZ, text="① ", size=14, bold=True, spacing=180, prev=80, next=0, left=160, hang=40, align=1),   # 사업명 (번호 자동)
+    "■": dict(_BZ, text="■ ", size=12, bold=True, spacing=180, prev=10, next=0, left=200, hang=0),                   # 항목
+    "▣": dict(_BZ, text="▣ ", size=11, bold=True, spacing=160, prev=0, next=4, left=240, hang=34, align=1),  # 소제목
+    "○": dict(_BZ, text="○ ", size=11, bold=False, spacing=160, prev=0, next=4, left=240, hang=30, align=1), # 내용
+    "-": dict(_BZ, text="- ", size=10.5, bold=False, spacing=160, prev=0, next=2, left=270, hang=26),         # 세부 (○ 아래)
     "※": dict(_BZ, face="조선일보명조", text="※ 부록 : ", size=10, bold=False, spacing=160, prev=0,
-              color=0x262626, left=240),                                                       # 부록 안내 (짙은 회색)
+              color=0x262626, next=0, left=240, hang=0),                                                     # 부록 안내 (짙은 회색)
 }
 _BIZ_NUM = re.compile(r"^\s*([\u2460-\u2473])")
 
@@ -60,8 +62,10 @@ _BIZ_NUM = re.compile(r"^\s*([\u2460-\u2473])")
 # 빈자리에 넣는 서식 안내 (글꼴·크기·굵기만) — 지우고 덮어 쓰면 그 서식 그대로
 BIZ_GUIDE = {
     "①": "사업명 (나눔바른고딕 14pt 굵게)",
-    "■": "항목 (나눔바른고딕 13pt 굵게)",
-    "○": "내용 (나눔바른고딕 12pt)",
+    "■": "항목 (나눔바른고딕 12pt 굵게)",
+    "▣": "소제목 (나눔바른고딕 11pt 굵게)",
+    "○": "내용 (나눔바른고딕 11pt)",
+    "-": "세부 내용 (나눔바른고딕 10.5pt)",
     "※": "자료명 (조선일보명조 10pt)",
 }
 
@@ -151,7 +155,7 @@ BOX_SYMBOLS = ["□", "○", "-", "·"]
 BOX_LEVELS = [BULLETS[s] for s in BOX_SYMBOLS]
 
 _STRIP = re.compile(
-    r"^\s*(?:[□■○◦❍\-※*·•▪]|\U000F03DA|\d{1,2}[.)]|[가-힣][.)]|\(\d{1,2}\)|\([가-힣]\)|[①-⑳]|[㉮-㉻])\s*"
+    r"^\s*(?:[□■▣○◦❍\-※*·•▪]|\U000F03DA|\d{1,2}[.)]|[가-힣][.)]|\(\d{1,2}\)|\([가-힣]\)|[①-⑳]|[㉮-㉻])\s*"
 )
 
 
@@ -1010,6 +1014,25 @@ def merge_fields(old, new):
 DEPT_CODES = [("경영지원실", "인상경"), ("회원협력실", "인상회"), ("경제진흥실", "인상진"), ("국제통상실", "인상국"),
               ("서북부사무소", "인상서북"), ("미래혁신실", "인상미"), ("소통강화공공사업실", "인상소")]
 DEPTS = [d for d, _ in DEPT_CODES]
+# 사용자 등록: 소속(기관) → 부서 → 직위 (그 밖의 직위는 직접 입력)
+ORG_KCCI = "인천상공회의소"
+ORGS = [ORG_KCCI, "인천지역인적자원개발위원회", "인천지식재산센터"]
+POSITIONS_BY_ORG = {
+    ORG_KCCI: ["부장", "부장대우", "차장", "차장대우", "과장", "과장대우", "대리", "주임", "사무원", "기능원", "사원"],
+    "인천지역인적자원개발위원회": ["팀장", "수석연구원", "책임연구원", "선임연구원", "연구원"],
+    "인천지식재산센터": ["팀장", "수석연구원", "책임연구원", "선임연구원", "주임연구원", "전문위원"],
+}
+POSITIONS = POSITIONS_BY_ORG[ORG_KCCI]
+
+
+def org_of(me):
+    """저장된 내 정보의 소속(기관) — 예전 정보(부서만 있음)는 인천상공회의소"""
+    me = me or {}
+    o = (me.get("org") or "").strip()
+    if o in ORGS:
+        return o
+    d = (me.get("dept") or "").strip()
+    return d if d in ORGS else ORG_KCCI
 
 
 def dept_code(dept):

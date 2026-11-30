@@ -30,6 +30,7 @@ THIN, THICK = 1, 6           # 선 굵기 번호 (0.12mm / 0.4mm)
 SOLID, NONE, DOT, DOUBLE = 1, 0, 3, 8
 
 
+DOCS_DIR = None          # 양식을 저장할 폴더 (비우면 문서\인천상의 문서)
 TRACE = None  # main에서 log 함수를 넣음
 
 
@@ -575,10 +576,14 @@ class Hwp:
             self.char_items({"TextColor": spec["color"]})
         if left is None:
             left = spec.get("left", 0)
-        self.para_shape(line_spacing=spec.get("spacing", 160), indent=0, left=left,
+        hang = spec.get("hang")                     # 정해진 내어쓰기(사업보고서 새 서식)가 있으면 그 값 (0 = 없음)
+        self.para_shape(line_spacing=spec.get("spacing", 160), indent=-hang if hang else 0, left=left,
                         prev=spec.get("prev", 0), nxt=spec.get("next"), align=spec.get("align", 0))
         self.run("Cancel")
-        self._indent_after(len(spec["text"]))
+        if hang is not None:
+            self.run("MoveParaEnd")
+        else:
+            self._indent_after(len(spec["text"]))
 
     def _indent_after(self, n):
         self.run("MoveParaBegin")
@@ -647,7 +652,7 @@ class Hwp:
             self._select_after(len(spec["text"]))
 
     def do_biz(self, kind):
-        """커서 줄을 사업보고서 서식으로 (kind: ① ■ ○ ※). ①은 위쪽에서 가장 가까운 번호의 다음 번호."""
+        """커서 줄을 사업보고서 서식으로 (kind: ① ■ ▣ ○ - ※). ①은 위쪽에서 가장 가까운 번호의 다음 번호."""
         spec = dict(logic.BIZ[kind])
         if kind == "①":
             n = logic.biz_next_number(self.text_before_cursor()[:-1])
@@ -720,7 +725,7 @@ class Hwp:
     BIZ_TABLE_W = [48, 118]       # mm — 원본 실적 표 대부분: 본문 왼쪽 끝부터 구분 48 + 실적 118
 
     def biz_table(self, rows=3, after=False):
-        """사업보고서 실적 표: 구분 | ○○년 실적 + 빈 줄 (머리줄 회색 #E6E6E6, 0.15mm 실선, 나눔바른고딕 11pt).
+        """사업보고서 실적 표: 구분 | ○○년 실적 + 빈 줄 (머리줄 회색 #E6E6E6, 0.15mm 실선, 나눔바른고딕 10pt).
         after=True 면 표 뒤 새 줄로 나감, 아니면 첫 빈 칸에 커서."""
         if self.has_selection():
             self.run("Cancel")
@@ -729,11 +734,11 @@ class Hwp:
         if self.para_text().strip():
             self.run("MoveParaEnd")
             self.run("BreakPara")
-        self.char_shape(face="나눔바른고딕", size=11, normal=True)
+        self.char_shape(face="나눔바른고딕", size=10, normal=True)
         self.para_shape(line_spacing=160, indent=0, left=0, prev=2, nxt=4, align=0)
         self.table_create(rows + 1, 2, widths=self.BIZ_TABLE_W)
         self.cell_block_all()
-        self.char_shape(face="나눔바른고딕", size=11, normal=True)
+        self.char_shape(face="나눔바른고딕", size=10, normal=True)
         self.para_shape(line_spacing=160, align=3, indent=0, left=0, prev=0, nxt=0)
         line = (SOLID, 2)                                   # 2 = 0.15mm
         self.borders(top=line, bottom=line, left=line, right=line, horz=line, vert=line, color=(0, 0, 0))
@@ -753,7 +758,7 @@ class Hwp:
         self.insert("{}년 실적".format(datetime.date.today().year))
         self.go_first_cell()
         self.run("TableLowerCell")
-        self.insert("나눔바른고딕 11pt")
+        self.insert("나눔바른고딕 10pt")
         if after:
             self._after_table()
         else:
@@ -1350,6 +1355,8 @@ class Hwp:
     # ================= 문서: 양식 =================
     @staticmethod
     def _docs_dir():
+        if DOCS_DIR and os.path.isdir(DOCS_DIR):      # [설정] → 작업 → 문서 저장 폴더
+            return DOCS_DIR
         try:
             from win32com.shell import shell, shellcon
             base = shell.SHGetFolderPath(0, shellcon.CSIDL_PERSONAL, None, 0)
